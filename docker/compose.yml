@@ -1,14 +1,4 @@
-# =============================================
 # compose.yml — Base "Prod-Like" Infrastructure
-# =============================================
-# This file defines the stable, reproducible stack.
-# It uses NAMED VOLUMES for persistence (no host bind mounts).
-# It works everywhere (Dev, CI, Prod).
-#
-# Usage:
-#   docker compose up -d            (Auto-applies compose.override.yml for Dev)
-#   docker compose -f docker/compose.yml up -d (Run ONLY this base stack)
-
 services:
   # ---- Backend Store ----
   postgres:
@@ -28,7 +18,27 @@ services:
 
   # ---- Central MLflow Tracking Server ----
   mlflow-server:
-    
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: churn-prediction-env
+    container_name: mlflow_server
+    ports:
+      - "5000:5000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - mlruns_data:/mlruns
+    # --allowed-hosts : MLflow 3.5+ rejette (403) les Host headers hors localhost/IP privees
+    command: >
+      mlflow server
+      --backend-store-uri postgresql://mlflow:mlflow@postgres/mlflow
+      --default-artifact-root /mlruns
+      --host 0.0.0.0
+      --port 5000
+      --allowed-hosts "mlflow-server:5000,localhost:5000,127.0.0.1:5000,108.129.168.208:5000"
+
   # ---- Pipeline Runner ----
   pipeline-runner:
     build:
@@ -40,16 +50,36 @@ services:
       mlflow-server:
         condition: service_started
     environment:
-      # Point to the central server
       MLFLOW_TRACKING_URI: http://mlflow-server:5000
     volumes:
-      # Use the same named volume to share artifacts with the server
       - mlruns_data:/mlruns
     command: python src/pipeline.py
 
   # ---- Model Server ----
   model-server:
-    
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: churn-prediction-env
+    container_name: churn_model_server
+    ports:
+      - "5001:5001"
+    depends_on:
+      mlflow-server:
+        condition: service_started
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow-server:5000
+      MLFLOW_MODEL_URI: models:/ChurnModel/Production
+    volumes:
+      - mlruns_data:/mlruns
+    # $$ = "$" litteral : la variable est lue dans le conteneur, pas par Compose
+    command: >
+      sh -c "mlflow models serve
+      --model-uri $$MLFLOW_MODEL_URI
+      --host 0.0.0.0
+      --port 5001
+      --no-conda"
+
 volumes:
   postgres_data:
   mlruns_data:
