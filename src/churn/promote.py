@@ -3,10 +3,6 @@ promote.py — Metric-based Model Promotion
 
 Promotes a model version from Staging to Production only if it meets
 a minimum quality threshold (e.g., F1 score).
-
-This demonstrates a key MLOps concept: automated governance.
-In production, this logic often lives in a CI/CD pipeline (GitHub Actions,
-GitLab CI, Jenkins) rather than being run manually.
 """
 import mlflow
 from mlflow.tracking import MlflowClient
@@ -31,16 +27,20 @@ def get_staging_model_version(client):
     staging_versions = [v for v in versions if v.current_stage == "Staging"]
     if not staging_versions:
         return None
-    # Return the most recent staging version
     return max(staging_versions, key=lambda v: int(v.version))
 
 
 def get_evaluation_metrics(run_id):
     """Retrieve F1 score from the evaluation run associated with a model."""
-    # Search for evaluation runs that evaluated this model
-    # Insert your code here
-    
-    
+    eval_runs = mlflow.search_runs(
+        experiment_names=[EXPERIMENT_NAME],
+        filter_string="tags.mlflow.runName = 'Model_Evaluation'",
+        order_by=["start_time DESC"],
+        max_results=1,
+    )
+    if eval_runs.empty:
+        return None
+
     f1 = eval_runs.iloc[0].get("metrics.f1_score")
     accuracy = eval_runs.iloc[0].get("metrics.accuracy_score")
     return {"f1_score": f1, "accuracy_score": accuracy}
@@ -59,11 +59,10 @@ def get_git_sha():
 
 
 def promote():
-    # Insert your code here
-    
+    client = MlflowClient()
 
     # 1. Find the model in Staging
-    
+    staging_version = get_staging_model_version(client)
     if not staging_version:
         print("No model version found in 'Staging'. Run the pipeline first.")
         return
@@ -72,7 +71,7 @@ def promote():
     print(f"  Source Run: {staging_version.run_id}")
 
     # 2. Check evaluation metrics
-    
+    metrics = get_evaluation_metrics(staging_version.run_id)
     if metrics is None:
         print("No evaluation metrics found. Run evaluate.py first.")
         return
@@ -93,9 +92,14 @@ def promote():
         client.set_model_version_tag(MODEL_NAME, staging_version.version, "promoted_by", "promote.py")
         client.set_model_version_tag(MODEL_NAME, staging_version.version, "f1_at_promotion", str(round(f1, 4)))
 
-        # Insert your code here
-        # Transition to Production
-        
+        # Transition to Production (and archive the previous Production version)
+        client.transition_model_version_stage(
+            name=MODEL_NAME,
+            version=staging_version.version,
+            stage="Production",
+            archive_existing_versions=True,
+        )
+
         print(f"Model version {staging_version.version} is now in Production!")
     else:
         print(f"\n F1 score ({f1:.4f}) < threshold ({F1_THRESHOLD}). NOT promoting.")
