@@ -37,7 +37,7 @@ services:
       --default-artifact-root /mlruns
       --host 0.0.0.0
       --port 5000
-      --allowed-hosts "mlflow-server:5000,localhost:5000,127.0.0.1:5000,108.129.168.208:5000"
+      --allowed-hosts "mlflow-server:5000,localhost:5000,127.0.0.1:5000,54.229.146.149:5000"
 
   # ---- Pipeline Runner ----
   pipeline-runner:
